@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "635784813110",
+    "project_id": "essentiallist",
+    "storage_bucket": "essentiallist.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:635784813110:android:84af00968f4229ca0c1697",
+        "android_client_info": {
+          "package_name": "com.example.essential_list"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBJIly7kO0bVt54drzsKgwQE3K4e61p6rw"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
