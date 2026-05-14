@@ -15,6 +15,21 @@ class RemindersScreen extends ConsumerWidget {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Smart Reminders'),
+        actions: [
+          if (remindersAsync.hasValue && remindersAsync.value!.isNotEmpty)
+            IconButton(
+              tooltip: 'Clear all reminders',
+              icon: const Icon(Icons.clear_all),
+              onPressed: () async {
+                await ref.read(reminderProvider.notifier).clearAllReminders();
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('All reminders cleared')),
+                  );
+                }
+              },
+            ),
+        ],
       ),
       body: remindersAsync.when(
         loading: () => const Center(child: CircularProgressIndicator()),
@@ -46,6 +61,11 @@ class RemindersScreen extends ConsumerWidget {
                 itemBuilder: (context, index) {
                   final reminder = reminders[index];
                   final daysLeft = reminder.estimatedRunOutDate.difference(DateTime.now()).inDays;
+                    final urgencyLabel = daysLeft <= 3
+                      ? 'Needs attention'
+                      : daysLeft <= 7
+                        ? 'Running low soon'
+                        : 'Forecasted restock';
 
                   // Color coding based on urgency
                   Color urgencyColor = Colors.grey.shade600;
@@ -67,7 +87,7 @@ class RemindersScreen extends ConsumerWidget {
                               Icon(Icons.auto_awesome, size: 20, color: Theme.of(context).colorScheme.primary),
                               const SizedBox(width: 8),
                               Text(
-                                'Predictive Restock',
+                                urgencyLabel,
                                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
                                       color: Theme.of(context).colorScheme.primary,
                                       fontWeight: FontWeight.bold,
@@ -77,7 +97,7 @@ class RemindersScreen extends ConsumerWidget {
                           ),
                           const SizedBox(height: 12),
                           Text(
-                            'You bought ${reminder.estimatedQuantity} of ${reminder.itemName} recently.',
+                            'Estimated use: ${reminder.estimatedQuantity} of ${reminder.itemName}.',
                             style: Theme.of(context).textTheme.bodyLarge,
                           ),
                           const SizedBox(height: 4),
@@ -102,9 +122,18 @@ class RemindersScreen extends ConsumerWidget {
                                 child: const Text('Snooze'),
                               ),
                               const SizedBox(width: 8),
+                              OutlinedButton(
+                                onPressed: () {
+                                  ref.read(reminderProvider.notifier).dismissReminder(reminder.id);
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(content: Text('Reminder cleared')),
+                                  );
+                                },
+                                child: const Text('Clear'),
+                              ),
+                              const SizedBox(width: 8),
                               ElevatedButton(
                                 onPressed: () {
-                                  // Add to Out of Stock
                                   final newItem = InventoryItem(
                                     id: DateTime.now().millisecondsSinceEpoch.toString(),
                                     name: reminder.itemName,
@@ -116,10 +145,10 @@ class RemindersScreen extends ConsumerWidget {
                                   ref.read(reminderProvider.notifier).dismissReminder(reminder.id);
 
                                   ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(content: Text('Added ${reminder.itemName} to list!')),
+                                    SnackBar(content: Text('Added ${reminder.itemName} to Out of Stock')),
                                   );
                                 },
-                                child: const Text('Add to List'),
+                                child: const Text('Add to Stock'),
                               ),
                             ],
                           ),

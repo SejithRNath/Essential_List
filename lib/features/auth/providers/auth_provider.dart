@@ -107,13 +107,21 @@ class AuthNotifier extends Notifier<AuthState> {
 
   Future<void> joinFamily(String newFamilyId) async {
     final user = state.user;
-    if (user != null && newFamilyId.isNotEmpty) {
+    final normalizedFamilyId = newFamilyId.trim();
+    if (user != null && normalizedFamilyId.isNotEmpty) {
       state = state.copyWith(isLoading: true);
       try {
-        await _firestore.collection('users').doc(user.uid).update({
-          'familyId': newFamilyId,
-        });
-        state = state.copyWith(familyId: newFamilyId, isLoading: false);
+        await _firestore.collection('users').doc(user.uid).set({
+          'familyId': normalizedFamilyId,
+          'updatedAt': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
+
+        await _firestore.collection('families').doc(normalizedFamilyId).set({
+          'familyId': normalizedFamilyId,
+          'updatedAt': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
+
+        state = state.copyWith(familyId: normalizedFamilyId, isLoading: false);
       } catch (e) {
         state = state.copyWith(isLoading: false);
         print("Error joining family: $e");

@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:intl/intl.dart';
 import '../../providers/inventory_provider.dart';
+import '../../../family/providers/family_space_provider.dart';
 import '../../../reminders/providers/reminder_provider.dart';
 
 class ShoppingListScreen extends ConsumerWidget {
-  const ShoppingListScreen({Key? key}) : super(key: key);
+  const ShoppingListScreen({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -15,6 +15,21 @@ class ShoppingListScreen extends ConsumerWidget {
       appBar: AppBar(
         title: const Text('Shopping List'),
         actions: [
+          if (shoppingItemsAsync.hasValue && shoppingItemsAsync.value!.isNotEmpty)
+            IconButton(
+              tooltip: 'Push all to family space',
+              icon: const Icon(Icons.group_add_outlined),
+              onPressed: () async {
+                await ref.read(familySpaceProvider.notifier).addItems(
+                      shoppingItemsAsync.value!,
+                    );
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('All shopping items pushed to family space')),
+                  );
+                }
+              },
+            ),
           shoppingItemsAsync.maybeWhen(
             data: (shoppingItems) => shoppingItems.isNotEmpty
                 ? IconButton(
@@ -98,14 +113,16 @@ class ShoppingListScreen extends ConsumerWidget {
                           // Check off and remove
                           ref.read(inventoryProvider.notifier).removeItem(item.id);
 
-                          // Automatically generate a predictive restock reminder for 7 days from now
-                          final newReminder = ReminderItem(
-                            id: DateTime.now().millisecondsSinceEpoch.toString(),
-                            itemName: item.name,
-                            estimatedQuantity: item.quantity ?? '1',
-                            estimatedRunOutDate: DateTime.now().add(const Duration(days: 7)),
-                          );
-                          ref.read(reminderProvider.notifier).addReminder(newReminder);
+                          // Only create a smart reminder for staple items
+                          if (shouldCreateSmartReminder(item.name)) {
+                            final newReminder = ReminderItem(
+                              id: DateTime.now().millisecondsSinceEpoch.toString(),
+                              itemName: item.name,
+                              estimatedQuantity: item.quantity ?? '1',
+                              estimatedRunOutDate: estimateRunOutDateFromQuantity(item.name, item.quantity),
+                            );
+                            ref.read(reminderProvider.notifier).addReminder(newReminder);
+                          }
 
                           ScaffoldMessenger.of(context).showSnackBar(
                             SnackBar(
@@ -122,10 +139,40 @@ class ShoppingListScreen extends ConsumerWidget {
                         }
                       },
                       secondary: IconButton(
-                        icon: const Icon(Icons.remove_shopping_cart_outlined),
-                        tooltip: 'Move back to Out of Stock',
-                        onPressed: () {
-                          ref.read(inventoryProvider.notifier).toggleShopping(item.id, true);
+                        icon: const Icon(Icons.more_horiz),
+                        tooltip: 'More actions',
+                        onPressed: () async {
+                          final choice = await showModalBottomSheet<String>(
+                            context: context,
+                            builder: (sheetContext) => SafeArea(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  ListTile(
+                                    leading: const Icon(Icons.group_add_outlined),
+                                    title: const Text('Push to Family Space'),
+                                    onTap: () => Navigator.pop(sheetContext, 'family'),
+                                  ),
+                                  ListTile(
+                                    leading: const Icon(Icons.remove_shopping_cart_outlined),
+                                    title: const Text('Move back to Out of Stock'),
+                                    onTap: () => Navigator.pop(sheetContext, 'back'),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+
+                          if (choice == 'family') {
+                            await ref.read(familySpaceProvider.notifier).addItem(item);
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text('Pushed ${item.name} to family space')),
+                              );
+                            }
+                          } else if (choice == 'back') {
+                            await ref.read(inventoryProvider.notifier).toggleShopping(item.id, true);
+                          }
                         },
                       ),
                     ),

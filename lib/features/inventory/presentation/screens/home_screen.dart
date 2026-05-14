@@ -1,13 +1,14 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import '../../../../core/services/voice_service.dart';
+import '../../../family/providers/family_space_provider.dart';
 import '../../providers/inventory_provider.dart';
 import '../../data/models/inventory_item.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
-  const HomeScreen({Key? key}) : super(key: key);
+  const HomeScreen({super.key});
 
   @override
   ConsumerState<HomeScreen> createState() => _HomeScreenState();
@@ -24,6 +25,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   bool _canManualAdd = false;
   final TextEditingController _textController = TextEditingController();
   bool _isTyping = false;
+  DateTime? _recordingStartedAt;
 
   late AnimationController _micAnimController;
 
@@ -47,6 +49,38 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     _micAnimController.dispose();
     _textController.dispose();
     super.dispose();
+  }
+
+  void _showTabNotice(
+    String message, {
+    Color? color,
+    IconData icon = Icons.info_outline,
+    Duration duration = const Duration(seconds: 3),
+  }) {
+    if (!mounted) return;
+
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.clearSnackBars();
+    messenger.showSnackBar(
+      SnackBar(
+        duration: duration,
+        behavior: SnackBarBehavior.floating,
+        margin: const EdgeInsets.only(left: 16, right: 16, bottom: 92),
+        backgroundColor: color ?? Theme.of(context).colorScheme.primary,
+        content: Row(
+          children: [
+            Icon(icon, color: Colors.white),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                message,
+                style: const TextStyle(color: Colors.white),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> _submitManualEntry() async {
@@ -99,6 +133,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       _listeningText = "Listening...";
       _showError = false;
       _processingStatus = "";
+      _recordingStartedAt = DateTime.now();
     });
 
     debugPrint("=== START: Voice input handler ===");
@@ -136,18 +171,33 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     final voiceService = ref.read(voiceServiceProvider);
     await voiceService.stopListening();
 
+    final startedAt = _recordingStartedAt;
+    final heldFor = startedAt == null ? Duration.zero : DateTime.now().difference(startedAt);
+
+    if (heldFor < const Duration(milliseconds: 350)) {
+      if (mounted) {
+        setState(() {
+          _isListening = false;
+          _isProcessing = false;
+          _processingStatus = "";
+          _recordingStartedAt = null;
+        });
+      }
+      return;
+    }
+
     setState(() {
       _isListening = false;
       _isProcessing = true;
       _processingStatus = "Processing speech...";
+      _recordingStartedAt = null;
     });
 
     final finalText = _listeningText;
     if (finalText == "Listening..." || finalText.trim().isEmpty) {
       setState(() {
         _isProcessing = false;
-        _showError = true;
-        _errorMessage = "No speech detected.";
+        _showError = false;
       });
       return;
     }
@@ -169,7 +219,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       if (mounted) {
         setState(() {
           _showError = true;
-          _errorMessage = "Could not extract item. Try again.";
+          _errorMessage = "Could not understand the voice input. Try again.";
           _isProcessing = false;
         });
       }
@@ -233,31 +283,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                       );
                       ref.read(inventoryProvider.notifier).addItem(newItem);
                       Navigator.pop(context);
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Row(
-                            children: [
-                              const Icon(
-                                Icons.check_circle,
-                                color: Colors.white,
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  'Added ${extracted.name}${extracted.quantity != null ? " (" + extracted.quantity! + ")" : ""} to Out of Stock',
-                                ),
-                              ),
-                            ],
-                          ),
-                          backgroundColor: Theme.of(
-                            context,
-                          ).colorScheme.primary,
-                          behavior: SnackBarBehavior.floating,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          duration: const Duration(seconds: 2),
-                        ),
+                      _showTabNotice(
+                        'Added ${extracted.name}${extracted.quantity != null ? " (${extracted.quantity})" : ""} to Out of Stock',
+                        color: Theme.of(context).colorScheme.primary,
+                        icon: Icons.check_circle,
                       );
                     },
                     child: const Text('Add to List'),
@@ -305,11 +334,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         addedAt: DateTime.now(),
       );
       ref.read(inventoryProvider.notifier).addItem(newItem);
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('Item added')));
-      }
+      _showTabNotice(
+        'Item added',
+        color: Theme.of(context).colorScheme.primary,
+        icon: Icons.check_circle,
+      );
     }
     // reset error state after manual flow
     setState(() {
@@ -319,175 +348,208 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     });
   }
 
-  void _stopVoiceInput() async {
-    final voiceService = ref.read(voiceServiceProvider);
-    await voiceService.stopListening();
-    setState(() {
-      _isListening = false;
-    });
-  }
+  // Removed unused _stopVoiceInput helper; voice stop logic is handled inline where needed.
 
   @override
   Widget build(BuildContext context) {
     final outOfStockItemsAsync = ref.watch(outOfStockProvider);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Out of Stock')),
+      appBar: AppBar(
+        title: const Text('Out of Stock'),
+        actions: [
+          if (outOfStockItemsAsync.hasValue && outOfStockItemsAsync.value!.isNotEmpty)
+            IconButton(
+              tooltip: 'Push all to family space',
+              icon: const Icon(Icons.group_add_outlined),
+              onPressed: () async {
+                await ref.read(familySpaceProvider.notifier).addItems(
+                      outOfStockItemsAsync.value!,
+                    );
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('All out-of-stock items pushed to family space')),
+                  );
+                }
+              },
+            ),
+        ],
+      ),
       body: Stack(
         children: [
           outOfStockItemsAsync.when(
             loading: () => const Center(child: CircularProgressIndicator()),
             error: (err, stack) => Center(child: Text('Error: $err')),
-            data: (outOfStockItems) => outOfStockItems.isEmpty
-                ? Center(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(
-                          Icons.inventory_2_outlined,
-                          size: 64,
-                          color: Colors.grey.shade300,
-                        ),
-                        const SizedBox(height: 16),
-                        Text(
-                          'All stocked up!',
-                          style: Theme.of(context).textTheme.titleLarge
-                              ?.copyWith(color: Colors.grey.shade500),
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          'Tap the mic to add items that run out.',
-                          style: Theme.of(context).textTheme.bodyMedium,
-                        ),
-                      ],
-                    ),
-                  )
-                : ListView.builder(
-                    padding: const EdgeInsets.only(
-                      top: 16,
-                      bottom: 100,
-                      left: 16,
-                      right: 16,
-                    ),
-                    itemCount: outOfStockItems.length,
-                    itemBuilder: (context, index) {
-                      final item = outOfStockItems[index];
-                      return Card(
-                        margin: const EdgeInsets.only(bottom: 12),
-                        child: ListTile(
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 16,
-                            vertical: 8,
-                          ),
-                          title: Text(
-                            item.quantity != null && item.quantity!.isNotEmpty
-                                ? '${item.name} (${item.quantity})'
-                                : item.name,
-                            style: Theme.of(context).textTheme.titleMedium,
-                          ),
-                          subtitle: Padding(
-                            padding: const EdgeInsets.only(top: 4.0),
-                            child: Row(
-                              children: [
-                                Icon(
-                                  Icons.person_outline,
-                                  size: 14,
-                                  color: Theme.of(context).colorScheme.primary,
-                                ),
-                                const SizedBox(width: 4),
-                                Text(
-                                  '${item.addedBy} • ${DateFormat("MMM d, h:mm a").format(item.addedAt)}',
-                                  style: Theme.of(context).textTheme.bodySmall,
-                                ),
-                              ],
+            data: (outOfStockItems) {
+              if (outOfStockItems.isEmpty) {
+                return Center(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        Icons.inventory_2_outlined,
+                        size: 64,
+                        color: Colors.grey.shade300,
+                      ),
+                      const SizedBox(height: 16),
+                      Text(
+                        'All stocked up!',
+                        style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                              color: Colors.grey.shade500,
                             ),
-                          ),
-                          trailing: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              IconButton(
-                                icon: const Icon(Icons.delete_outline),
-                                tooltip: 'Delete Item',
-                                color: Theme.of(context).colorScheme.error,
-                                onPressed: () {
-                                  ref
-                                      .read(inventoryProvider.notifier)
-                                      .removeItem(item.id);
-                                },
-                              ),
-                              IconButton(
-                                icon: const Icon(Icons.add_shopping_cart),
-                                tooltip: 'Move to Shopping List',
-                                color: Theme.of(context).colorScheme.primary,
-                                onPressed: () {
-                                  ref
-                                      .read(inventoryProvider.notifier)
-                                      .toggleShopping(item.id, item.isShopping);
-                                },
-                              ),
-                            ],
-                          ),
-                        ),
-                      );
-                    },
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        'Tap the mic to add items that run out.',
+                        style: Theme.of(context).textTheme.bodyMedium,
+                      ),
+                    ],
                   ),
-          ),
-          // Voice Overlay
-          if (_isListening || _isProcessing || _showError)
-            Container(
-              color: Colors.black.withOpacity(0.4),
-              child: Center(
-                child: Card(
-                  color: Theme.of(context).colorScheme.surface,
-                  child: Padding(
-                    padding: const EdgeInsets.all(24.0),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (_showError) ...[
-                          Icon(
-                            Icons.error_outline,
-                            size: 48,
+                );
+              }
+
+              return ListView.builder(
+                padding: const EdgeInsets.only(
+                  top: 16,
+                  bottom: 100,
+                  left: 16,
+                  right: 16,
+                ),
+                itemCount: outOfStockItems.length,
+                itemBuilder: (context, index) {
+                  final item = outOfStockItems[index];
+                  return Card(
+                    margin: const EdgeInsets.only(bottom: 12),
+                    child: ListTile(
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 8,
+                      ),
+                      title: Text(
+                        item.quantity != null && item.quantity!.isNotEmpty
+                            ? '${item.name} (${item.quantity})'
+                            : item.name,
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      subtitle: Padding(
+                        padding: const EdgeInsets.only(top: 4.0),
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.person_outline,
+                              size: 14,
+                              color: Theme.of(context).colorScheme.primary,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              '${item.addedBy} • ${DateFormat("MMM d, h:mm a").format(item.addedAt)}',
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                          ],
+                        ),
+                      ),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            icon: const Icon(Icons.group_add_outlined),
+                            tooltip: 'Push to Family Space',
+                            color: Theme.of(context).colorScheme.secondary,
+                            onPressed: () async {
+                              await ref.read(familySpaceProvider.notifier).addItem(
+                                    InventoryItem(
+                                      id: item.id,
+                                      name: item.name,
+                                      quantity: item.quantity,
+                                      addedBy: item.addedBy,
+                                      addedAt: item.addedAt,
+                                      isShopping: item.isShopping,
+                                    ),
+                                  );
+                              if (mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(content: Text('Pushed ${item.name} to family space')),
+                                );
+                              }
+                            },
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.delete_outline),
+                            tooltip: 'Delete Item',
                             color: Theme.of(context).colorScheme.error,
+                            onPressed: () {
+                              ref.read(inventoryProvider.notifier).removeItem(item.id);
+                            },
                           ),
-                          const SizedBox(height: 16),
-                          Text(
-                            _errorMessage,
-                            style: Theme.of(context).textTheme.titleMedium
-                                ?.copyWith(
-                                  color: Theme.of(context).colorScheme.error,
-                                ),
-                            textAlign: TextAlign.center,
+                          IconButton(
+                            icon: const Icon(Icons.add_shopping_cart),
+                            tooltip: 'Move to Shopping List',
+                            color: Theme.of(context).colorScheme.primary,
+                            onPressed: () {
+                              ref
+                                  .read(inventoryProvider.notifier)
+                                  .toggleShopping(item.id, item.isShopping);
+                            },
                           ),
-                          const SizedBox(height: 24),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              if (_canManualAdd) ...[
-                                ElevatedButton(
-                                  onPressed: _promptManualAdd,
-                                  child: const Text('Add Manually'),
-                                ),
-                                const SizedBox(width: 12),
-                                OutlinedButton(
-                                  onPressed: () async {
-                                    final voiceService = ref.read(
-                                      voiceServiceProvider,
-                                    );
-                                    await voiceService.initialize();
-                                    final ok = await voiceService.isAvailable;
-                                    if (ok) {
-                                      setState(() {
-                                        _showError = false;
-                                        _canManualAdd = false;
-                                      });
-                                      // Restart voice flow
-                                      _startRecording();
-                                    } else {
-                                      if (mounted) {
-                                        ScaffoldMessenger.of(
-                                          context,
-                                        ).showSnackBar(
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              );
+            },
+          ),
+          if (_isListening || _isProcessing || _showError)
+            Align(
+              alignment: Alignment.topCenter,
+              child: Container(
+                color: Colors.black.withOpacity(0.4),
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 16.0),
+                  child: Card(
+                    color: Theme.of(context).colorScheme.surface,
+                    child: Padding(
+                      padding: const EdgeInsets.all(24.0),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (_showError) ...[
+                            Icon(
+                              Icons.error_outline,
+                              size: 48,
+                              color: Theme.of(context).colorScheme.error,
+                            ),
+                            const SizedBox(height: 16),
+                            Text(
+                              _errorMessage,
+                              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                                    color: Theme.of(context).colorScheme.error,
+                                  ),
+                              textAlign: TextAlign.center,
+                            ),
+                            const SizedBox(height: 24),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                if (_canManualAdd) ...[
+                                  ElevatedButton(
+                                    onPressed: _promptManualAdd,
+                                    child: const Text('Add Manually'),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  OutlinedButton(
+                                    onPressed: () async {
+                                      final voiceService = ref.read(voiceServiceProvider);
+                                      await voiceService.initialize();
+                                      final ok = await voiceService.isAvailable;
+                                      if (ok) {
+                                        setState(() {
+                                          _showError = false;
+                                          _canManualAdd = false;
+                                        });
+                                        _startRecording();
+                                      } else if (mounted) {
+                                        ScaffoldMessenger.of(context).showSnackBar(
                                           const SnackBar(
                                             content: Text(
                                               'Microphone permission not granted. Please enable and try again.',
@@ -495,83 +557,84 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                                           ),
                                         );
                                       }
-                                    }
-                                  },
-                                  child: const Text('Retry Microphone'),
-                                ),
-                              ] else ...[
-                                TextButton(
-                                  onPressed: () {
-                                    setState(() {
-                                      _showError = false;
-                                    });
-                                  },
-                                  child: const Text("Dismiss"),
-                                ),
+                                    },
+                                    child: const Text('Retry Microphone'),
+                                  ),
+                                ] else ...[
+                                  TextButton(
+                                    onPressed: () {
+                                      setState(() {
+                                        _showError = false;
+                                      });
+                                    },
+                                    child: const Text('Dismiss'),
+                                  ),
+                                ],
                               ],
-                            ],
-                          ),
-                        ] else if (_isListening) ...[
-                          FadeTransition(
-                            opacity: _micAnimController,
-                            child: Icon(
-                              Icons.mic,
-                              size: 48,
-                              color: Theme.of(context).colorScheme.primary,
                             ),
-                          ),
-                          const SizedBox(height: 16),
-                          Text(
-                            "Listening...",
-                            style: Theme.of(context).textTheme.titleMedium,
-                            textAlign: TextAlign.center,
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            _listeningText,
-                            style: Theme.of(context).textTheme.bodyMedium
-                                ?.copyWith(color: Colors.grey.shade600),
-                            textAlign: TextAlign.center,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          const SizedBox(height: 24),
-                          const Text(
-                            "Release to finish",
-                            style: TextStyle(color: Colors.grey),
-                          ),
-                        ] else if (_isProcessing) ...[
-                          const SizedBox(
-                            width: 48,
-                            height: 48,
-                            child: CircularProgressIndicator(strokeWidth: 3),
-                          ),
-                          const SizedBox(height: 16),
-                          Text(
-                            _listeningText.isNotEmpty
-                                ? "Processing: $_listeningText"
-                                : "Extracting item...",
-                            style: Theme.of(context).textTheme.titleMedium,
-                            textAlign: TextAlign.center,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          const SizedBox(height: 8),
-                          if (_processingStatus.isNotEmpty)
+                          ] else if (_isListening) ...[
+                            FadeTransition(
+                              opacity: _micAnimController,
+                              child: Icon(
+                                Icons.mic,
+                                size: 48,
+                                color: Theme.of(context).colorScheme.primary,
+                              ),
+                            ),
+                            const SizedBox(height: 16),
                             Text(
-                              _processingStatus,
-                              style: Theme.of(context).textTheme.bodySmall
-                                  ?.copyWith(color: Colors.grey.shade600),
+                              'Listening...',
+                              style: Theme.of(context).textTheme.titleMedium,
                               textAlign: TextAlign.center,
                             ),
+                            const SizedBox(height: 8),
+                            Text(
+                              _listeningText,
+                              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                                    color: Colors.grey.shade600,
+                                  ),
+                              textAlign: TextAlign.center,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            const SizedBox(height: 24),
+                            const Text(
+                              'Release to finish',
+                              style: TextStyle(color: Colors.grey),
+                            ),
+                          ] else if (_isProcessing) ...[
+                            const SizedBox(
+                              width: 48,
+                              height: 48,
+                              child: CircularProgressIndicator(strokeWidth: 3),
+                            ),
+                            const SizedBox(height: 16),
+                            Text(
+                              _listeningText.isNotEmpty
+                                  ? 'Processing: $_listeningText'
+                                  : 'Extracting item...',
+                              style: Theme.of(context).textTheme.titleMedium,
+                              textAlign: TextAlign.center,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            const SizedBox(height: 8),
+                            if (_processingStatus.isNotEmpty)
+                              Text(
+                                _processingStatus,
+                                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                      color: Colors.grey.shade600,
+                                    ),
+                                textAlign: TextAlign.center,
+                              ),
+                          ],
                         ],
-                      ],
+                      ),
                     ),
                   ),
                 ),
               ),
             ),
-          // Bottom Input Bar
           Align(
             alignment: Alignment.bottomCenter,
             child: Container(
@@ -619,33 +682,72 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                     ),
                     const SizedBox(width: 8),
                     _isTyping
-                        ? FloatingActionButton(
-                            onPressed: _submitManualEntry,
-                            elevation: 2,
-                            tooltip: 'Add item',
-                            shape: const CircleBorder(),
-                            child: const Icon(Icons.send),
-                          )
-                        : GestureDetector(
-                            onLongPressStart: (_) => _startRecording(),
-                            onLongPressEnd: (_) => _stopRecordingAndProcess(),
-                            onLongPressCancel: () => _stopRecordingAndProcess(),
-                            child: FloatingActionButton(
-                              onPressed: () {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(
-                                    key: Key('hold_mic'),
-                                    content: Text(
-                                      'Long-press and hold the microphone to talk.',
+                        ? IgnorePointer(
+                            ignoring: _isProcessing,
+                            child: GestureDetector(
+                              onTap: _submitManualEntry,
+                              child: AnimatedContainer(
+                                duration: const Duration(milliseconds: 200),
+                                width: 56,
+                                height: 56,
+                                decoration: BoxDecoration(
+                                  color: Theme.of(context).colorScheme.primary,
+                                  shape: BoxShape.circle,
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: Colors.black.withOpacity(0.2),
+                                      blurRadius: 4,
+                                      offset: const Offset(0, 2),
                                     ),
-                                    duration: Duration(seconds: 2),
+                                  ],
+                                ),
+                                child: _isProcessing
+                                    ? const Padding(
+                                        padding: EdgeInsets.all(16.0),
+                                        child: CircularProgressIndicator(
+                                          color: Colors.white,
+                                          strokeWidth: 2,
+                                        ),
+                                      )
+                                    : Icon(
+                                        Icons.send,
+                                        color: Theme.of(context).colorScheme.onPrimary,
+                                      ),
+                              ),
+                            ),
+                          )
+                        : Listener(
+                            behavior: HitTestBehavior.opaque,
+                            onPointerDown: (_) {
+                              if (!_isProcessing && !_isListening) {
+                                _startRecording();
+                              }
+                            },
+                            onPointerUp: (_) => _stopRecordingAndProcess(),
+                            onPointerCancel: (_) => _stopRecordingAndProcess(),
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 200),
+                              width: 56,
+                              height: 56,
+                              decoration: BoxDecoration(
+                                color: _isListening
+                                    ? Theme.of(context).colorScheme.error
+                                    : Theme.of(context).colorScheme.primaryContainer,
+                                shape: BoxShape.circle,
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Colors.black.withOpacity(0.2),
+                                    blurRadius: 4,
+                                    offset: const Offset(0, 2),
                                   ),
-                                );
-                              },
-                              elevation: 2,
-                              tooltip: 'Hold to record',
-                              shape: const CircleBorder(),
-                              child: const Icon(Icons.mic),
+                                ],
+                              ),
+                              child: Icon(
+                                Icons.mic,
+                                color: _isListening
+                                    ? Theme.of(context).colorScheme.onError
+                                    : Theme.of(context).colorScheme.onPrimaryContainer,
+                              ),
                             ),
                           ),
                   ],

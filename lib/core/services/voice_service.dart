@@ -48,8 +48,8 @@ class VoiceService {
             onResult(result.recognizedWords);
           }
         },
-        listenFor: const Duration(seconds: 8), // Longer timeout for full sentences
-        pauseFor: const Duration(seconds: 3),  // Wait for pause before considering done
+        listenFor: const Duration(minutes: 5), // Keep listening until the user releases the button
+        pauseFor: const Duration(minutes: 1),  // Do not end the session because of a brief pause
         partialResults: true, // Show intermediate results for UX feedback
       );
     } else {
@@ -101,6 +101,7 @@ class VoiceService {
         systemInstruction: Content.system('''You are a household item extractor. The user will say a phrase indicating something has run out or needs to be bought at home. Extract the item name and the quantity if mentioned. 
 Return the output EXACTLY in this format: ITEM|QUANTITY 
 If no quantity is mentioned, just return: ITEM|
+      Keep descriptive words that belong to the item name, such as colors, sizes, and flavors, for example "green apple" should stay "Green Apple".
 
 Examples:
 Input: rice is over -> Output: Rice|
@@ -140,15 +141,31 @@ Input: no more soap -> Output: Soap|''')
   ExtractedItem? _extractItemLocally(String speech) {
     final text = speech.toLowerCase().trim();
 
-    // Look for quantity like "2kg of", "2 kg", "3 liters"
+    // Look for quantity like "2kg of", "2 kg", "3 liters", "rice 2kg", "2kg rice"
     String? quantity;
+    String itemText = text;
     final qtyRegExp = RegExp(r'(\d+(?:\.\d+)?)\s*(kg|g|l|ml|liters|litres|kilos|grams|packs|bottles|cups|pieces|pcs)\b');
     final match = qtyRegExp.firstMatch(text);
     if (match != null) {
       quantity = match.group(0);
+      // Remove quantity from text to get item name
+      itemText = text.replaceAll(qtyRegExp, '').trim();
     }
 
-    // Common trigger phrases
+    // If we found quantity and have remaining text, use it as item name
+    if (quantity != null && itemText.isNotEmpty) {
+      String item = itemText
+        .replaceAll(RegExp(r'\b(of|the|a|an|we|i|our|my|some)\b'), '')
+        .trim();
+      if (item.isNotEmpty) {
+        return ExtractedItem(
+          name: _toTitleCase(item),
+          quantity: quantity,
+        );
+      }
+    }
+
+    // Common trigger phrases (fallback if no quantity found)
     final patterns = [
       "is over", "are over",
       "ran out of", "run out of",
@@ -171,7 +188,7 @@ Input: no more soap -> Output: Soap|''')
           .trim();
         if (item.isNotEmpty) {
           return ExtractedItem(
-            name: item[0].toUpperCase() + item.substring(1),
+            name: _toTitleCase(item),
             quantity: quantity,
           );
         }
@@ -180,7 +197,7 @@ Input: no more soap -> Output: Soap|''')
     return null;
   }
 
-  ExtractedItem _fallbackExtraction(String text) {
+  ExtractedItem? _fallbackExtraction(String text) {
     final lowerText = text.toLowerCase().trim();
     
     // Common grocery item patterns (for better fallback)
@@ -207,20 +224,42 @@ Input: no more soap -> Output: Soap|''')
       }
     }
 
-    // Extract last significant word (usually the item)
-    final words = lowerText.split(RegExp(r'\s+'))
-        .where((w) => w.isNotEmpty && !['a', 'an', 'the', 'of', 'and'].contains(w))
+    // Preserve the full descriptive phrase if we do not have a stronger
+    // signal for quantity or a trigger phrase.
+    final words = lowerText
+        .split(RegExp(r'\s+'))
+        .map((word) => word.replaceAll(RegExp(r'^[^a-z0-9]+|[^a-z0-9]+$'), ''))
+        .where(
+          (word) =>
+              word.isNotEmpty &&
+              !['a', 'an', 'the', 'of', 'and'].contains(word) &&
+              !_isQuantityToken(word),
+        )
         .toList();
     
     if (words.isNotEmpty) {
-      String possibleName = words.last;
+      final possibleName = words.join(' ');
       return ExtractedItem(
-        name: possibleName[0].toUpperCase() + possibleName.substring(1),
+        name: _toTitleCase(possibleName),
         quantity: null,
       );
     }
 
-    return ExtractedItem(name: "Item", quantity: null);
+    return null;
+  }
+
+  bool _isQuantityToken(String token) {
+    return RegExp(
+      r'^\d+(?:\.\d+)?(?:kg|g|l|ml|liters|litres|kilos|grams|packs|bottles|cups|pieces|pcs)?$|^(kg|g|l|ml|liters|litres|kilos|grams|packs|bottles|cups|pieces|pcs)$',
+    ).hasMatch(token);
+  }
+
+  String _toTitleCase(String text) {
+    return text
+        .split(RegExp(r'\s+'))
+        .where((part) => part.isNotEmpty)
+        .map((part) => part[0].toUpperCase() + (part.length > 1 ? part.substring(1) : ''))
+        .join(' ');
   }
 
   /// Check if speech-to-text is available on this device
